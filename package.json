@@ -2,6 +2,7 @@
   "name": "ototakip",
   "private": true,
   "version": "0.1.0",
+  "engines": { "node": ">=24" },
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n api,web -c red,gray \"npm:dev:api\" \"npm:dev:web\"",
@@ -10,6 +11,7 @@
     "build": "vite build",
     "test": "node --test \"tests/*.test.js\"",
     "start": "node --env-file-if-exists=.env server/index.js",
+    "yedek": "node server/backupNow.js",
     "yedek:geri": "node server/restore.js",
     "admin": "node --env-file-if-exists=.env server/createAdmin.js",
     "mail:test": "node --env-file-if-exists=.env server/mailTest.js"

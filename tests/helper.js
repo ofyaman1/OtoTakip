@@ -1,6 +1,6 @@
 // Test yardımcıları. Her test dosyası geçici bir veritabanıyla kendi sunucusunu açar; gerçek verilere dokunmaz.
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -15,19 +15,26 @@ const freePort = () => new Promise((resolve, reject) => {
   s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)) })
 })
 
-export async function startApp() {
+export async function startApp({ production = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'ototakip-test-'))
   const port = await freePort()
+  // Yayın kipinde çalışma klasörü geçicidir: .env bulunmaz, yalnızca derlenmiş site bağlanır
+  const cwd = production ? dir : ROOT
+  if (production) {
+    mkdirSync(join(dir, 'dist', 'assets'), { recursive: true })
+    writeFileSync(join(dir, 'dist', 'index.html'), '<!doctype html><title>test</title>')
+    writeFileSync(join(dir, '.env'), 'SMTP_USER=gizli\n')
+  }
   // .env okunmaz (NODE_ENV=test) ve dış servis ayarları temizlenir: testten e-posta ya da ücretli istek çıkmaz
   const env = { ...process.env }
   for (const k of Object.keys(env)) if (/^(SMTP_|MAIL_|ANTHROPIC_|BACKUP_|APP_URL|NODE_OPTIONS|NODE_TEST_CONTEXT)/i.test(k)) delete env[k]
-  Object.assign(env, { NODE_ENV: 'test', DB_PATH: join(dir, 'test.db'), MAIL_OUTBOX: join(dir, 'mail'), API_PORT: String(port) })
+  Object.assign(env, { NODE_ENV: production ? 'production' : 'test', DB_PATH: join(dir, 'test.db'), MAIL_OUTBOX: join(dir, 'mail'), API_PORT: String(port) })
 
   let output = ''
   let child
   const base = `http://127.0.0.1:${port}/api`
   const start = async () => {
-    child = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env })
+    child = spawn(process.execPath, [join(ROOT, 'server/index.js')], { cwd, env })
     const proc = child
     child.stdout.on('data', (d) => { output += d })
     child.stderr.on('data', (d) => { output += d })

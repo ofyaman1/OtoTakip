@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# OtoTakip sunucu komutları. Kurulum bu dosyayı /usr/local/sbin/ototakip olarak yerleştirir.
+set -Eeuo pipefail
+
+BASE=/opt/ototakip
+DATA=/var/lib/ototakip
+BUILDER=ototakip-derle
+BUILDER_HOME=/var/lib/ototakip-derle
+KEEP=5
+
+[[ $EUID -eq 0 ]] || { echo "Root olarak çalıştırın (sudo)." >&2; exit 1; }
+
+# Program kullanıcısıyla, yayındaki sürümün içinde komut çalıştırır
+app() (cd "$BASE/current" && runuser -u ototakip -- env -i HOME="$DATA" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 TZ=Europe/Istanbul node --env-file=.env "$@")
+# Derleme kullanıcısıyla çalıştırır (müşteri verisine erişemez)
+build() { runuser -u "$BUILDER" -- env -i HOME="$BUILDER_HOME" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 TZ=Europe/Istanbul GIT_SSH_COMMAND='ssh -o BatchMode=yes' "$@"; }
+
+healthy() {
+  for _ in $(seq 1 30); do
+    curl -fsS -o /dev/null --max-time 2 http://127.0.0.1:3001/api/health 2>/dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+switch_to() {
+  ln -sfn "$1" "$BASE/current.yeni"
+  mv -T "$BASE/current.yeni" "$BASE/current"
+}
+
+# Yeni sürüm ayrı klasörde derlenir ve test edilir; site bu sırada eski sürümle çalışır.
+# Test geçmezse hiçbir şey değişmez. Açılmazsa eski sürüme dönülür.
+guncelle() {
+  exec 9> /run/lock/ototakip-guncelle
+  flock -n 9 || { echo "Başka bir güncelleme sürüyor." >&2; exit 1; }
+  cd /
+  echo "== Kod indiriliyor"
+  build git -C "$BASE/repo.git" fetch -q origin +main:main
+  local sha rel old=''
+  sha=$(build git -C "$BASE/repo.git" rev-parse --verify --end-of-options "${1:-main}^{commit}")
+  rel=$BASE/releases/${sha:0:12}
+  [[ -L $BASE/current ]] && old=$(readlink -f "$BASE/current")
+  if [[ $old == "$rel" ]] && systemctl is-active -q ototakip; then
+    echo "Zaten bu sürüm yayında: ${sha:0:12}"
+    return
+  fi
+
+  if [[ ! -f $rel/.hazir ]]; then
+    echo "== Sürüm hazırlanıyor: ${sha:0:12}"
+    rm -rf "$rel"
+    build mkdir "$rel"
+    build git -C "$BASE/repo.git" archive "$sha" | build tar -x -C "$rel"
+    cd "$rel"
+    build npm ci --no-audit --no-fund
+    build npm run build
+    echo "== Testler"
+    build npm test
+    build npm prune --omit=dev --no-audit --no-fund
+    build ln -s /etc/ototakip/env .env
+    build touch .hazir
+    cd /
+  fi
+
+  if [[ -n $old && -f $DATA/ototakip.db ]]; then
+    echo "== Güncelleme öncesi yedek"
+    app server/backupNow.js
+  fi
+
+  echo "== Yayına alınıyor"
+  switch_to "$rel"
+  systemctl restart ototakip || true
+  if ! healthy; then
+    echo "HATA: yeni sürüm açılmadı." >&2
+    journalctl -u ototakip -n 30 --no-pager >&2
+    if [[ -n $old && $old != "$rel" ]]; then
+      switch_to "$old"
+      systemctl restart ototakip || true
+      if healthy; then echo "Eski sürüme dönüldü: $(basename "$old")" >&2
+      else echo "Eski sürüm de açılmadı; kayıtlara bakın: ototakip kayit" >&2; fi
+    fi
+    exit 1
+  fi
+  echo "Yayında: ${sha:0:12}"
+
+  # Son sürümler saklanır; yayındaki ve bir önceki hiç silinmez
+  local d n=0
+  while read -r d; do
+    n=$((n + 1))
+    [[ $n -le $KEEP || $d == "$rel" || $d == "$old" ]] || rm -rf -- "$d"
+  done < <(ls -1dt "$BASE"/releases/*/ | sed 's:/$::')
+}
+
+geri() {
+  local src=${1:-} tmp status=0
+  [[ -f $src ]] || { echo "Kullanım: ototakip geri <yedek dosyası>   (yedekler: $DATA/yedek)" >&2; exit 1; }
+  echo "Veritabanı şu yedekle değiştirilecek: $src"
+  echo "Yedekten sonra girilen kayıtlar yeni veritabanında olmayacak (şimdiki hâli saklanır)."
+  read -rp "Devam etmek için EVET yazın: " answer
+  [[ $answer == EVET ]] || { echo "Vazgeçildi."; exit 1; }
+  # Dosya root'a ait olsa da program kullanıcısı okuyabilsin
+  tmp=$DATA/geri-yuklenecek.db
+  install -o ototakip -g ototakip -m 0600 "$src" "$tmp"
+  systemctl stop ototakip
+  app server/restore.js "$tmp" || status=$?
+  rm -f "$tmp"
+  systemctl start ototakip
+  if healthy; then echo "Site açık."; else echo "Site açılmadı; kayıtlara bakın: ototakip kayit" >&2; exit 1; fi
+  return "$status"
+}
+
+cmd=${1:-}
+[[ $# -gt 0 ]] && shift
+case $cmd in
+  guncelle) guncelle "$@" ;;
+  geri) geri "$@" ;;
+  yedek) app server/backupNow.js ;;
+  yonetici) app server/createAdmin.js "$@" ;;
+  mail-dene) app server/mailTest.js "$@" ;;
+  yeniden-baslat) systemctl restart ototakip; healthy && echo "Site açık." ;;
+  durum) systemctl status ototakip --no-pager -n 5 || true; readlink -f "$BASE/current"; df -h "$DATA" | tail -1 ;;
+  kayit) journalctl -u ototakip -n 100 --no-pager ;;
+  *)
+    cat <<'EOF'
+ototakip guncelle [sürüm]          GitHub'daki son sürümü (ya da verilen sürümü) yayına alır
+ototakip durum                     çalışıyor mu, hangi sürüm, disk
+ototakip kayit                     son kayıtlar ve hatalar
+ototakip yeniden-baslat            ayar değişikliğinden sonra
+ototakip yedek                     hemen yedek alır
+ototakip geri <dosya>              yedekten geri yükler (onay ister)
+ototakip yonetici <e-posta> "Ad"   yönetici oluşturur ya da şifresini yeniler
+ototakip yonetici <e-posta> --iki-adim-sifirla
+ototakip mail-dene <e-posta>       deneme e-postası gönderir
+EOF
+    ;;
+esac

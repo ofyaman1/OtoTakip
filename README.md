@@ -27,16 +27,14 @@ Kayıt olurken "Örnek verilerle başla" seçilirse hesap demo verileriyle açı
 - `tests/giris.test.js`: kayıt, oturum, abonelik, iki adımlı doğrulama, platform yönetimi, kaba kuvvet koruması
 - `tests/ayrim.test.js`: servisler arası veri ayrımı, rol yetkileri, müşteri portalı, KVKK silme
 - `tests/finans.test.js`: iş emri, stok, kasa, cari, parça siparişi, teklif
+- `tests/yayin.test.js`: yayın kipi, güvenlik başlıkları, dosya sızıntısı
 - `tests/yedek.test.js`: yedek alma, saklama, geri yükleme
 
 Ekranlar (arayüz) test edilmez. Yeni bir `shop_id`'li uç eklenince `ayrim.test.js` listesine de ekleyin. Yayından önce testlerin tamamı geçmelidir.
 
 ## Üretim
 
-```bash
-npm run build
-NODE_ENV=production API_PORT=3001 npm start
-```
+Sunucuya kurulum, güncelleme ve yayın kontrol listesi: **[deploy/REHBER.md](deploy/REHBER.md)** (Ubuntu, Caddy ile HTTPS, systemd). Yerelde yayın kipini denemek için: `npm run build`, sonra `NODE_ENV=production npm start`.
 
 Express hem API'yi hem de `dist/` klasöründeki derlenmiş siteyi sunar. Üretimde HTTPS arkasında çalıştırın (oturum çerezi `Secure` olarak işaretlenir).
 

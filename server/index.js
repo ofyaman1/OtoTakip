@@ -18,16 +18,36 @@ import { legalRouter, siteRouter } from './site.js'
 import { startTrialReminders } from './trialReminder.js'
 import { startBackups } from './backup.js'
 import { HttpError } from './errors.js'
+import { get } from './db.js'
 
 const app = express()
 // API_PORT kullanılır: geliştirme araçları PORT değişkenini Vite için ayarlayabiliyor
 const PORT = Number(process.env.API_PORT) || 3001
+const isProd = process.env.NODE_ENV === 'production'
+// Yayında yalnızca aynı makinedeki web sunucusu (Caddy) erişir
+const HOST = isProd ? '127.0.0.1' : undefined
 
 app.disable('x-powered-by')
 app.set('trust proxy', 'loopback')
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Content-Security-Policy': "base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
+    ...(isProd ? { 'Strict-Transport-Security': 'max-age=31536000' } : {}),
+  })
+  next()
+})
 app.use(express.json({ limit: '100kb' }))
 // Gövdesiz istekte req.body tanımsız kalmasın
 app.use((req, res, next) => { req.body ??= {}; next() })
+
+// Güncelleme sırasında sunucunun ayakta olduğu buradan anlaşılır
+app.get('/api/health', (req, res) => {
+  get('SELECT 1')
+  res.set('Cache-Control', 'no-store').json({ ok: true })
+})
 
 app.use('/api/auth', authRouter)
 app.use('/api/admin', adminRouter) // platform yönetimi; kendi oturum kontrolü var
@@ -50,6 +70,8 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Bulunamadı.' }))
 // Üretimde derlenmiş frontend'i sun (npm run build sonrası)
 const dist = resolve('dist')
 if (existsSync(dist)) {
+  // Derlenmiş dosyaların adı içeriğe bağlıdır; uzun süre saklanabilir. Olmayanı ana sayfaya düşmez.
+  app.use('/assets', express.static(resolve(dist, 'assets'), { immutable: true, maxAge: '1y' }), (req, res) => res.sendStatus(404))
   app.use(express.static(dist))
   app.get(/^(?!\/api).*/, (req, res) => res.sendFile(resolve(dist, 'index.html')))
 }
@@ -66,9 +88,23 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Sunucu hatası. Lütfen tekrar deneyin.' })
 })
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, HOST, (err) => {
+  if (err) {
+    console.error(`API ${PORT} kapısında açılamadı: ${err.message}`)
+    process.exit(1)
+  }
   console.log(`OtoTakip API http://localhost:${PORT} adresinde çalışıyor`)
   console.log(mailMode === 'smtp' ? '[e-posta] SMTP ile gönderiliyor' : '[e-posta] SMTP_HOST tanımlı değil: e-postalar data/mail-outbox klasörüne yazılacak')
+  if (isProd && !process.env.APP_URL) console.warn('[ayar] APP_URL tanımlı değil: e-postalardaki bağlantılar yanlış adrese gider')
   startTrialReminders()
   startBackups()
 })
+
+// Durdurulunca süren istekler tamamlanır
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.once(sig, () => {
+    server.close(() => process.exit(0))
+    server.closeIdleConnections()
+    setTimeout(() => process.exit(0), 8000).unref()
+  })
+}

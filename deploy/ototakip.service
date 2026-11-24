@@ -1,0 +1,32 @@
+[Unit]
+Description=OtoTakip
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ototakip
+Group=ototakip
+WorkingDirectory=/opt/ototakip/current
+Environment=NODE_ENV=production TZ=Europe/Istanbul
+# Diğer ayarlar /etc/ototakip/env dosyasından okunur (sürüm klasöründeki .env bağlantısı)
+ExecStart=/usr/local/bin/node server/index.js
+Restart=always
+RestartSec=2
+TimeoutStopSec=15
+UMask=0077
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ototakip
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target
