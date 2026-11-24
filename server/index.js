@@ -26,6 +26,8 @@ const PORT = Number(process.env.API_PORT) || 3001
 app.disable('x-powered-by')
 app.set('trust proxy', 'loopback')
 app.use(express.json({ limit: '100kb' }))
+// Gövdesiz istekte req.body tanımsız kalmasın
+app.use((req, res, next) => { req.body ??= {}; next() })
 
 app.use('/api/auth', authRouter)
 app.use('/api/admin', adminRouter) // platform yönetimi; kendi oturum kontrolü var

@@ -73,11 +73,13 @@ export const T = {
     return s
   },
   date: (v) => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new HttpError(400, 'Geçersiz tarih.')
+    // Biçim doğru olsa da takvimde olmayan günler (ör. 30 Şubat) reddedilir
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00Z`) : null
+    if (!d || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v) throw new HttpError(400, 'Geçersiz tarih.')
     return v
   },
   time: (v) => {
-    if (!/^\d{2}:\d{2}$/.test(v)) throw new HttpError(400, 'Geçersiz saat.')
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw new HttpError(400, 'Geçersiz saat.')
     return v
   },
 }
@@ -228,6 +230,9 @@ function canDelete(name, id, shopId) {
   const used = (sql) => get(sql, id, shopId)
   if (name === 'customers' && used('SELECT 1 FROM work_orders WHERE customer_id = ? AND shop_id = ?')) throw new HttpError(409, 'İş emri kaydı olan müşteri silinemez.')
   if (name === 'vehicles' && used('SELECT 1 FROM work_orders WHERE vehicle_id = ? AND shop_id = ?')) throw new HttpError(409, 'İş emri kaydı olan araç silinemez.')
+  if (name === 'customers' && used('SELECT 1 FROM work_orders w JOIN vehicles v ON v.id = w.vehicle_id WHERE v.customer_id = ? AND w.shop_id = ?')) throw new HttpError(409, 'Aracının iş emri kaydı olan müşteri silinemez.')
+  if (name === 'customers' && used('SELECT 1 FROM quotes q JOIN vehicles v ON v.id = q.vehicle_id WHERE v.customer_id = ? AND q.shop_id = ?')) throw new HttpError(409, 'Aracının teklifi olan müşteri silinemez.')
+  if (name === 'vehicles' && used('SELECT 1 FROM quotes WHERE vehicle_id = ? AND shop_id = ?')) throw new HttpError(409, 'Teklifi olan araç silinemez.')
   if (name === 'stock' && used('SELECT 1 FROM wo_items WHERE stock_id = ? AND shop_id = ?')) throw new HttpError(409, 'Bu ürün iş emirlerinde kullanıldığı için silinemez.')
   if (name === 'stock' && used('SELECT 1 FROM po_items WHERE stock_id = ? AND shop_id = ?')) throw new HttpError(409, 'Bu ürün parça siparişlerinde kullanıldığı için silinemez.')
   if (name === 'customers' && used("SELECT 1 FROM cari_moves WHERE party_id = ? AND shop_id = ? AND party_type = 'customer'")) throw new HttpError(409, 'Cari hareketi olan müşteri silinemez.')
@@ -392,7 +397,8 @@ apiRouter.post('/customers/:id/anonymize', need('yonetim'), (req, res) => {
       .filter((s) => s && String(s).trim().length >= 5)
       .sort((a, b) => String(b).length - String(a).length) // uzun değerler önce (ör. ad soyad, adın kendisinden önce)
 
-    run('UPDATE customers SET name = ?, phone = ?, email = NULL, address = NULL, tax_no = NULL, note = NULL, portal_token = NULL WHERE id = ?', `Anonim müşteri ${tag}`, '-', c.id)
+    run('UPDATE customers SET name = ?, phone = ?, email = NULL, address = NULL, tax_no = NULL, note = NULL, portal_token = NULL, portal_password_hash = NULL, portal_password_set_at = NULL WHERE id = ?', `Anonim müşteri ${tag}`, '-', c.id)
+    run('DELETE FROM portal_sessions WHERE customer_id = ?', c.id)
     vs.forEach((v, i) => {
       const plate = `ANONIM-${tag}-${i + 1}`
       run('UPDATE vehicles SET plate = ?, plate_key = ?, vin = NULL, engine_no = NULL WHERE id = ?', plate, plateKey(plate), v.id)
@@ -403,7 +409,11 @@ apiRouter.post('/customers/:id/anonymize', need('yonetim'), (req, res) => {
     run('UPDATE work_orders SET intake = NULL WHERE customer_id = ?', c.id)
     // İşlem geçmişi normalde değiştirilmez; yasal silme talebinde yalnızca bu kişiye ait değerler maskelenir
     for (const s of secrets) {
+      // Cari tahsilatın kasa açıklamasında müşteri adı geçer
+      run('UPDATE cash SET desc_text = REPLACE(desc_text, ?, ?) WHERE shop_id = ? AND id IN (SELECT cash_id FROM cari_moves WHERE party_id = ?)', s, `[anonim ${tag}]`, req.shop, c.id)
+      run('UPDATE cari_moves SET desc_text = REPLACE(desc_text, ?, ?) WHERE shop_id = ? AND party_id = ?', s, `[anonim ${tag}]`, req.shop, c.id)
       run('UPDATE audit_log SET summary = REPLACE(summary, ?, ?), changes = REPLACE(changes, ?, ?) WHERE shop_id = ?', s, `[anonim ${tag}]`, s, `[anonim ${tag}]`, req.shop)
+      run('UPDATE audit_log SET user_name = REPLACE(user_name, ?, ?) WHERE shop_id = ? AND user_id IS NULL', s, `[anonim ${tag}]`, req.shop) // müşterinin portal işlemleri
     }
     audit({ req, action: 'sil', entity: 'customers', entityId: c.id, summary: `Müşteri kişisel verileri silindi / anonimleştirildi (KVKK) · ${vs.length} araç` })
   })
@@ -560,7 +570,8 @@ apiRouter.patch('/work-orders/:id', (req, res) => {
     if (intakeChanged) audit({ req, action: 'guncelle', entity: 'work_orders', entityId: wo.id, summary: `İş emri ${describe('work_orders', wo)} · araç kabul bilgileri güncellendi` })
     if (!changes.length) return
     run(`UPDATE work_orders SET ${Object.keys(row).map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, ...Object.values(row), wo.id)
-    const what = changes.length === 1 ? `${changes[0].field}: ${changes[0].from} → ${changes[0].to}` : 'güncellendi'
+    const what = (changes.length === 1 ? `${changes[0].field}: ${changes[0].from} → ${changes[0].to}` : 'güncellendi')
+      + (row.discount !== undefined && row.discount !== wo.discount ? resetApproval(wo) : '')
     audit({ req, action: 'guncelle', entity: 'work_orders', entityId: wo.id, summary: `İş emri ${describe('work_orders', wo)} · ${what}`, changes })
   })
   ok(req, res)
@@ -574,6 +585,7 @@ apiRouter.delete('/work-orders/:id', need('isemri.ac'), (req, res) => {
     // Parçaları stoğa iade et
     const parts = all('SELECT stock_id, qty FROM wo_items WHERE work_order_id = ? AND stock_id IS NOT NULL', req.params.id)
     for (const i of parts) run('UPDATE stock SET qty = qty + ? WHERE id = ? AND shop_id = ?', i.qty, i.stock_id, shop)
+    run('UPDATE purchase_orders SET work_order_id = NULL WHERE work_order_id = ? AND shop_id = ?', wo.id, shop)
     run('DELETE FROM work_orders WHERE id = ?', req.params.id)
     audit({ req, action: 'sil', entity: 'work_orders', entityId: wo.id, summary: parts.length ? `${summary} (${parts.length} parça stoğa iade edildi)` : summary })
   })
@@ -651,7 +663,7 @@ apiRouter.post('/work-orders/:id/collect', need('tahsilat'), (req, res) => {
     const items = all('SELECT qty, price FROM wo_items WHERE work_order_id = ?', wo.id)
     const t = woTotals({ items, discount: wo.discount, kdvRate: wo.kdv_rate })
     if (t.sub <= 0) throw new HttpError(400, 'Kalemi olmayan iş emri tahsil edilemez.')
-    const total = Math.round(t.total)
+    const total = Math.round(t.total * 100) / 100
     const method = oneOf(Object.keys(PAY_METHODS))(req.body?.method || 'nakit')
     run('UPDATE work_orders SET paid = 1 WHERE id = ?', wo.id)
     run('INSERT INTO cash (id, shop_id, date, type, amount, desc_text, work_order_id, category, method) VALUES (?,?,?,?,?,?,?,?,?)',

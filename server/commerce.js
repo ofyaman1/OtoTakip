@@ -172,6 +172,8 @@ purchaseRouter.patch('/:id', (req, res) => {
     if (b.items !== undefined) {
       if (!fresh) throw new HttpError(409, 'Parçası gelmiş siparişin kalemleri değiştirilemez.')
       const items = poItemsFrom(b, shop)
+      const { paid } = poBalances(shop)[po.id]
+      if (poTotal(items) < paid - 0.005) throw new HttpError(409, `Sipariş tutarı, ödenen ${fmtTL(paid)} tutarının altına düşürülemez.`)
       run('DELETE FROM po_items WHERE po_id = ?', po.id)
       insertPoItems(shop, po.id, items)
     }
@@ -286,6 +288,7 @@ quotesRouter.post('/', (req, res) => {
     const no = nextNo('quotes', shop, 0)
     const { kdvRate } = getConfigKey(shop, 'muhasebe')
     const discount = Math.max(0, T.num(req.body.discount || 0))
+    if (discount > items.reduce((a, i) => a + i.qty * i.price, 0)) throw new HttpError(400, 'İskonto ara toplamı aşamaz.')
     id = newId()
     run('INSERT INTO quotes (id, shop_id, no, customer_id, vehicle_id, created_at, valid_until, status, note, kdv_rate, discount) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
       id, shop, no, c.id, vehicleId, localDate(), req.body.validUntil ? T.date(req.body.validUntil) : null, 'taslak', T.str(req.body.note, 1000), kdvRate, discount)

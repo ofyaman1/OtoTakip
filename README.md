@@ -20,6 +20,17 @@ npm run dev
 
 Kayıt olurken "Örnek verilerle başla" seçilirse hesap demo verileriyle açılır.
 
+## Testler
+
+`npm test` — ek paket gerekmez (`node:test`), birkaç saniye sürer. Her test dosyası geçici veritabanıyla kendi sunucusunu açar; gerçek veritabanına, `.env`'e ve e-postaya dokunmaz. Çalışan geliştirme sunucusunu kapatmak gerekmez.
+
+- `tests/giris.test.js`: kayıt, oturum, abonelik, iki adımlı doğrulama, platform yönetimi, kaba kuvvet koruması
+- `tests/ayrim.test.js`: servisler arası veri ayrımı, rol yetkileri, müşteri portalı, KVKK silme
+- `tests/finans.test.js`: iş emri, stok, kasa, cari, parça siparişi, teklif
+- `tests/yedek.test.js`: yedek alma, saklama, geri yükleme
+
+Ekranlar (arayüz) test edilmez. Yeni bir `shop_id`'li uç eklenince `ayrim.test.js` listesine de ekleyin. Yayından önce testlerin tamamı geçmelidir.
+
 ## Üretim
 
 ```bash

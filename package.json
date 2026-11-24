@@ -8,6 +8,7 @@
     "dev:api": "node --watch-path=server --watch-path=src/seed.js --watch-path=src/roles.js --watch-path=src/utils.js --watch-path=src/config.js --watch-path=src/vehicleCatalog.js --watch-path=src/plans.js --watch-path=src/features.js server/index.js",
     "dev:web": "vite",
     "build": "vite build",
+    "test": "node --test \"tests/*.test.js\"",
     "start": "node --env-file-if-exists=.env server/index.js",
     "yedek:geri": "node server/restore.js",
     "admin": "node --env-file-if-exists=.env server/createAdmin.js",
