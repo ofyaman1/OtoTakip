@@ -1,0 +1,33 @@
+{
+  "name": "ototakip",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c red,gray \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "node --watch-path=server --watch-path=src/seed.js --watch-path=src/roles.js --watch-path=src/utils.js --watch-path=src/config.js --watch-path=src/vehicleCatalog.js --watch-path=src/plans.js --watch-path=src/features.js server/index.js",
+    "dev:web": "vite",
+    "build": "vite build",
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "yedek:geri": "node server/restore.js",
+    "admin": "node --env-file-if-exists=.env server/createAdmin.js",
+    "mail:test": "node --env-file-if-exists=.env server/mailTest.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.10.0",
+    "express": "^5.3.0",
+    "lucide-react": "^1.75.0",
+    "nodemailer": "^10.6.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-react": "^6.3.0",
+    "concurrently": "^10.0.7",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.3.8"
+  }
+}
